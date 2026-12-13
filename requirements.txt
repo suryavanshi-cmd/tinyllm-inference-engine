@@ -1,0 +1,7 @@
+# CPU-only. On Replit/other hosts without a GPU you can install the CPU wheel:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+torch>=2.1
+numpy
+fastapi>=0.100
+uvicorn>=0.23
+pytest

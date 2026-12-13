@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TinyLLM Inference Engine</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo">&#9670;</span> TinyLLM <small>inference engine</small></div>
+  <nav>
+    <button data-page="playground" class="active">Playground</button>
+    <button data-page="metrics">Live Metrics</button>
+    <button data-page="bench">Benchmarks</button>
+    <button data-page="how">How it works</button>
+  </nav>
+</header>
+
+<main>
+<!-- ============================== PLAYGROUND ============================== -->
+<section id="playground" class="page active">
+  <div class="grid2">
+    <div class="card">
+      <h2>Prompt</h2>
+      <textarea id="prompt" rows="5">Once upon a time</textarea>
+      <div class="controls">
+        <label>max tokens <input id="max_tokens" type="number" value="150" min="1" max="255"></label>
+        <label>temperature <span id="temp_v">0.8</span>
+          <input id="temperature" type="range" min="0" max="2" step="0.05" value="0.8"></label>
+        <label>top-k <input id="top_k" type="number" value="0" min="0"></label>
+        <label>top-p <span id="top_p_v">0.95</span>
+          <input id="top_p" type="range" min="0.05" max="1" step="0.05" value="0.95"></label>
+        <label>stop <input id="stop" type="text" placeholder="e.g. \n\n"></label>
+        <label>seed <input id="seed" type="number" placeholder="random"></label>
+        <label class="check"><input id="stream" type="checkbox" checked> stream (SSE)</label>
+      </div>
+      <p class="hint">temperature 0 = greedy. top-k 0 and top-p 1 disable those filters.</p>
+      <div class="row">
+        <button id="go" class="primary">Generate</button>
+        <button id="abort" disabled>Stop</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Output</h2>
+      <div id="output" class="output"></div>
+      <div class="stats" id="gen_stats"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================== METRICS ============================== -->
+<section id="metrics" class="page">
+  <div class="row between">
+    <p class="hint">Polled from <code>GET /metrics</code> every second.</p>
+    <button id="burst">Send 16 concurrent requests</button>
+  </div>
+  <div class="tiles" id="tiles"></div>
+  <div class="grid2">
+    <div class="card"><h3>Throughput (tokens/sec)</h3><canvas id="c_tps" height="200"></canvas></div>
+    <div class="card"><h3>Batch size &amp; queue depth</h3><canvas id="c_batch" height="200"></canvas></div>
+    <div class="card"><h3>KV cache reserved (MB)</h3><canvas id="c_kv" height="200"></canvas></div>
+    <div class="card"><h3>Model</h3><div id="model_info" class="kv"></div></div>
+  </div>
+</section>
+
+<!-- ============================== BENCHMARKS ============================== -->
+<section id="bench" class="page">
+  <div class="card">
+    <h2>Run a benchmark</h2>
+    <p class="hint">Calls <code>POST /benchmark</code>. Greedy decoding on a private engine instance,
+      so results are reproducible. Takes a few seconds to a minute on CPU.</p>
+    <div class="controls">
+      <label>requests <input id="b_n" type="number" value="8" min="1" max="32"></label>
+      <label>new tokens each <input id="b_tok" type="number" value="64" min="1" max="200"></label>
+      <label>batch size N <input id="b_bs" type="number" value="8" min="1" max="32"></label>
+    </div>
+    <div class="row">
+      <button class="primary" data-bench="kv_cache">KV cache: off vs on</button>
+      <button class="primary" data-bench="batching">Batch 1 vs N</button>
+      <span id="b_status" class="hint"></span>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h3>Tokens / second</h3><canvas id="c_bench" height="220"></canvas></div>
+    <div class="card"><h3>Results</h3><div id="b_table"></div></div>
+  </div>
+</section>
+
+<!-- ============================== HOW IT WORKS ============================== -->
+<section id="how" class="page prose">
+  <div class="card">
+    <h2>1. The model: a tiny GPT</h2>
+    <p>A decoder-only transformer (4 layers, 6 heads, 192-dim, ~1.8M parameters) trained on a
+      26 KB story corpus, one token per character. Each layer: LayerNorm &rarr; causal self-attention
+      &rarr; residual add &rarr; LayerNorm &rarr; MLP &rarr; residual add.</p>
+    <h3>Attention in one line</h3>
+    <pre>scores = Q · Kᵀ / √d      mask future tokens with -inf      out = softmax(scores) · V</pre>
+    <p>Every token produces a query (what am I looking for), a key (what do I contain) and a value
+      (what I pass on). A token can only look at itself and earlier tokens (causal mask).</p>
+    <canvas id="c_attn" height="230"></canvas>
+    <p class="hint">Causal mask: row = query token, column = key token. Grey cells are masked.</p>
+  </div>
+  <div class="card">
+    <h2>2. KV cache</h2>
+    <p>Generating token <i>t</i> needs the keys and values of tokens 0..t-1. They never change, so
+      we compute them once and store them. Each new step then feeds only <b>one</b> token through
+      the model and attends to the cached K/V: O(t) work per token instead of O(t²).</p>
+    <pre>no cache:  step t runs the model on all t tokens        -> total work ~ n²
+with cache: step t runs the model on 1 token + reads cache -> total work ~ n
+memory:    2 (K,V) x layers x d_model x 4 bytes = 6 KB per token here</pre>
+  </div>
+  <div class="card">
+    <h2>3. Prefill vs decode</h2>
+    <p><b>Prefill</b> processes the whole prompt in one forward pass (many tokens, parallel,
+      compute-bound) and fills the cache. Its latency is the <b>time to first token</b>.
+      <b>Decode</b> then produces one token per step (small, memory-bound). Its per-step time is
+      the <b>inter-token latency</b>. Real engines schedule these two phases differently.</p>
+  </div>
+  <div class="card">
+    <h2>4. Continuous batching</h2>
+    <p>Static batching waits for the whole batch to finish. Continuous (iteration-level) batching
+      re-plans <b>every step</b>: finished sequences leave, waiting ones join immediately.</p>
+    <pre>step:      1   2   3   4   5   6   7
+req A      P   D   D   D   x                 P = prefill (joins)
+req B      P   D   D   D   D   D   x         D = decode step
+req C          .   .   .   P   D   D         x = finished, slot freed
+           ^ C waits only until A frees a slot (max_batch_size = 2)</pre>
+    <p>Sequences in one batch have different lengths. Each keeps its own cache; at decode time the
+      caches are right-padded into one tensor and a boolean key mask hides the padding, while
+      positions are passed per sequence. Tests check batched output equals one-at-a-time output.</p>
+  </div>
+  <div class="card">
+    <h2>5. Sampling</h2>
+    <pre>greedy       argmax(logits)
+temperature  logits / T          (T &lt; 1 sharper, T &gt; 1 flatter)
+top-k        keep the k best tokens, drop the rest
+top-p        keep the smallest set whose probability sums to p (nucleus)
+stop         end when the text contains a stop string (held back while streaming)</pre>
+  </div>
+</section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
