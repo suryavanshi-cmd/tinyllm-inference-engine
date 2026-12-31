@@ -106,20 +106,19 @@ curl -s -X POST localhost:8000/benchmark -H 'Content-Type: application/json' \
   -d '{"kind":"kv_cache","num_requests":4,"max_new_tokens":128}'      # or "kind":"batching"
 ```
 
-## Streamlit demo (locked)
+## Streamlit demo
 
-`demo/streamlit_app.py` runs this project as one Streamlit app, without FastAPI. It opens only with an
-access code of 32 or more characters. The code lives in Streamlit's Secrets and never in this repository.
+`demo/streamlit_app.py` runs this project as one Streamlit app, without FastAPI. It asks for a
+password first: `Gaurav`. To use a secret one, set `ACCESS_CODE` in Streamlit's Secrets; it replaces the default.
 
 ```bash
 pip install -r demo/requirements.txt
-mkdir -p .streamlit
-python -c "import secrets; print(f'ACCESS_CODE = \"{secrets.token_urlsafe(32)}\"')" > .streamlit/secrets.toml   # git ignores this file
 streamlit run demo/streamlit_app.py
 ```
 
-On Streamlit Community Cloud: main file `demo/streamlit_app.py`, Python 3.12, and the same
-`ACCESS_CODE = "..."` line under **Advanced settings > Secrets**. Changing the code locks every open page.
+On Streamlit Community Cloud: main file `demo/streamlit_app.py`, Python 3.12.
+Optional: `ACCESS_CODE = "your password"` under **Advanced settings > Secrets**. Changing it locks every open page,
+and after 30 wrong tries in 10 minutes nobody new can log in until those tries are 10 minutes old.
 
 ## File-by-file guide
 
