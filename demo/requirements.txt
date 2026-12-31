@@ -1,0 +1,5 @@
+# The CPU build of PyTorch: far smaller than the default one, so the app starts faster.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.16.0+cpu
+streamlit==1.69.0
+numpy>=2.0,<3

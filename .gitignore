@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 checkpoints/train_output.txt
 .pytest_cache/
+
+# access code for the Streamlit demo
+.streamlit/secrets.toml
